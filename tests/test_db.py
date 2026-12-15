@@ -3,8 +3,8 @@ import logging
 import pytest
 from sqlalchemy import text
 
-from core.db import Base, engine, get_db_session
-from models.orm import Subscription, Trade
+from trade_alerts.models import Base, Subscription, Trade
+from trade_alerts.repositories.session import engine, get_db_session
 
 
 def test_http_logging_suppresses_token_bearing_urls():

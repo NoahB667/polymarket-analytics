@@ -2,7 +2,7 @@ import json
 from threading import Event
 from unittest.mock import Mock, patch
 
-from core.websocket_order_book import WebSocketOrderBook
+from trade_alerts.services.feed import MarketTradeStream
 
 
 def trade(**fields):
@@ -31,14 +31,14 @@ def test_python_ingestion_filters_and_dispatches_in_order():
         if len(delivered) == 3:
             received.set()
 
-    stream = WebSocketOrderBook(
+    stream = MarketTradeStream(
         url="wss://example.test",
         token_ids=["12345"],
         message_callback=accept,
         redis_client=redis,
     )
     try:
-        with patch("core.websocket_order_book.requests.get") as request:
+        with patch("trade_alerts.services.markets.requests.get") as request:
             stream.on_message(None, "PONG")
             stream.on_message(None, "invalid JSON")
             stream.on_message(None, json.dumps(trade()))
@@ -83,7 +83,7 @@ def test_python_ingestion_replays_a_burst_without_dropping_or_reordering():
         if len(sizes) == 1000:
             received.set()
 
-    stream = WebSocketOrderBook("wss://example.test", ["12345"], accept, redis)
+    stream = MarketTradeStream("wss://example.test", ["12345"], accept, redis)
     try:
         batch = [trade(size=size) for size in range(1, 1001)]
         stream.on_message(None, json.dumps(batch))
@@ -96,7 +96,7 @@ def test_python_ingestion_replays_a_burst_without_dropping_or_reordering():
 
 
 def test_reconnect_resubscribes_to_the_same_tokens(monkeypatch):
-    stream = WebSocketOrderBook("wss://example.test", ["1", "2"], Mock())
+    stream = MarketTradeStream("wss://example.test", ["1", "2"], Mock())
     sockets = []
     stop_wait = stream._stop.wait
 
@@ -112,7 +112,7 @@ def test_reconnect_resubscribes_to_the_same_tokens(monkeypatch):
         socket.run_forever.side_effect = run_forever
         return socket
 
-    monkeypatch.setattr("core.websocket_order_book.WebSocketApp", connect)
+    monkeypatch.setattr("trade_alerts.services.feed.WebSocketApp", connect)
     monkeypatch.setattr(stream, "_send_ping", Mock())
     monkeypatch.setattr(stream._stop, "wait", lambda timeout: stop_wait(0))
     try:

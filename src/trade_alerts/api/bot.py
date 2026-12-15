@@ -1,23 +1,18 @@
 import logging
-import os
 import httpx
-from dotenv import load_dotenv
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
-from core.log_sanitizer import redact_urls
+from trade_alerts.config import BOT_TOKEN, FASTAPI_URL
+from trade_alerts.utils.log_sanitizer import redact_urls
 
 # httpx logs full request URLs at INFO level, and Telegram's Bot API embeds
 # the bot token directly in the URL path (not a header) -- this is the same
-# leak fixed for the fastapi service's logging (see db.py); this process
-# runs independently and never imports db.py, so it needs the same explicit
+# leak fixed for the fastapi service's logging (see repositories/session.py); this process
+# runs independently and never imports repositories/session.py, so it needs the same explicit
 # suppression rather than inheriting it.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
-
-load_dotenv()
-BOT_TOKEN = os.getenv("BOT_TOKEN")
-FASTAPI_URL = os.getenv("FASTAPI_URL", "http://127.0.0.1:8000")
 
 # Commands
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):

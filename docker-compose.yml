@@ -2,11 +2,8 @@ services:
   fastapi:
     build: .
     container_name: polymarket_api
-    command: uvicorn app:app --host 0.0.0.0 --port 8000
     ports:
       - "8000:8000"
-    volumes:
-      - .:/app
     env_file:
       - .env
     environment:
@@ -28,9 +25,7 @@ services:
   telegram_bot:
     build: .
     container_name: polymarket_bot
-    command: python bot.py
-    volumes:
-      - .:/app
+    command: ["python", "-m", "trade_alerts.api.bot"]
     depends_on:
       fastapi:
         condition: service_healthy

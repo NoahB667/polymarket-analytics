@@ -1,13 +1,6 @@
-import sys
-from pathlib import Path
-
-root_path = Path(__file__).resolve().parents[2]
-if str(root_path) not in sys.path:
-    sys.path.insert(0, str(root_path))
-
 import requests
 
-from core.log_sanitizer import redact_urls, REDACTION_PLACEHOLDER
+from trade_alerts.utils.log_sanitizer import redact_urls, REDACTION_PLACEHOLDER
 
 
 def test_redacts_api_key_from_requests_http_error():

@@ -1,11 +1,9 @@
-import os
 import logging
-from dotenv import load_dotenv
 from contextlib import contextmanager
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, declarative_base
+from sqlalchemy.orm import sessionmaker
 
-load_dotenv()
+from trade_alerts.config import DATABASE_URL
 
 logger = logging.getLogger("polymarket.api")
 
@@ -17,12 +15,10 @@ logger = logging.getLogger("polymarket.api")
 # logging.basicConfig) so it holds regardless of import order or what any
 # other module's basicConfig call configures for the root logger --
 # Logger.setLevel() on a specific logger always wins over an inherited root
-# level. db.py is imported early by every entry point (app.py, scripts),
-# so this takes effect before any Telegram/HTTP call can happen.
+# level. The API imports this module before serving requests.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
-DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     logger.critical("DATABASE_URL environment variable is not set!")
     raise ValueError("DATABASE_URL must be configured.")
@@ -38,7 +34,6 @@ engine = create_engine(
 )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-Base = declarative_base()
 
 
 @contextmanager
