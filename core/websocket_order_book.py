@@ -1,30 +1,21 @@
-import os
-import requests
-import logging
-from websocket import WebSocketApp
 import json
-import time
+import logging
+import math
 import threading
-from typing import Any, Dict, List, Optional, Set
+import time
+from collections.abc import Callable
+from queue import Empty, Full, Queue
 
 import redis
-from core.cpp_bridge import CoreEngineBridge
+import requests
+from websocket import WebSocketApp
 
-MARKET_CHANNEL = "market"
+from core.log_sanitizer import redact_urls
 
-def _build_redis_client() -> Optional[redis.Redis]:
-    redis_url = os.getenv("REDIS_URL")
-    if not redis_url:
-        return None
-    try:
-        client = redis.from_url(redis_url, decode_responses=True)
-        client.ping()
-        return client
-    except Exception:
-        return None
+logger = logging.getLogger(__name__)
 
 
-def get_market_metadata(market: str, redis_client: Optional[redis.Redis]) -> Dict[str, object]:
+def get_market_metadata(market: str, redis_client: redis.Redis | None) -> dict:
     question_key = f"meta:question:{market}"
     outcomes_hash_key = f"meta:outcomes:{market}"
 
@@ -42,7 +33,7 @@ def get_market_metadata(market: str, redis_client: Optional[redis.Redis]) -> Dic
                     "outcomes": cached_outcomes,
                 }
         except Exception as e:
-            logging.getLogger("polymarket.core").error(f"Redis cache lookup exception: {e}")
+            logger.warning("Redis metadata lookup failed: %s", redact_urls(e))
 
     # Fallback to Live REST API if cache miss occurs
     url = f"https://clob.polymarket.com/markets/{market}"
@@ -74,267 +65,150 @@ def get_market_metadata(market: str, redis_client: Optional[redis.Redis]) -> Dic
 
 
 class WebSocketOrderBook:
-    """Orchestrates incoming high-throughput WebSocket streams into the native C++ filtration core."""
+    """Read trade events and dispatch them in arrival order for one subscription."""
 
     def __init__(
         self,
-        channel_type: str,
         url: str,
-        data: List[str],
-        message_callback: Any,
-        verbose: bool,
-        min_size_usd: float = 0.0,
-        redis_client: Optional[redis.Redis] = None,
-        slug: Optional[str] = None,
+        token_ids: list[str],
+        message_callback: Callable[[dict], None],
+        redis_client: redis.Redis | None = None,
+        *,
+        queue_capacity: int = 4096,
     ):
-        self.channel_type = channel_type
         self.url = url
-        self.data = data
-        self.message_callback = message_callback
-        self.verbose = verbose
-        self.min_size_usd = float(min_size_usd)
-        self.redis_client = redis_client or _build_redis_client()
-        self.slug = slug
-        
-        # Instantiate strict C++ execution extension wrapper
-        self.cpp_engine = CoreEngineBridge()
-        
-        # Internal state metrics & tracking allocations
-        self._hash_to_string_cache: Dict[int, str] = {}
-        self._cache_lock = threading.Lock()
-        self._known_markets: Set[str] = set()
-        self._active_subscribers: Dict[int, Dict[int, float]] = {}
-        self._latest_subscriptions: Dict[int, float] = {}
-        
-        # Pre-seed internal lookup hashes if data markers are present
-        if self.data:
-            with self._cache_lock:
-                for asset_id in self.data:
-                    a_str = str(asset_id)
-                    self._hash_to_string_cache[self._hash64(a_str)] = a_str
-                    
-        # Synchronize active profile matrix from historical cache entries
-        if self.slug and self.redis_client:
-            try:
-                subs = self.redis_client.hgetall(f"subscriptions:{self.slug}")
-                for cid_str, lim_str in subs.items():
-                    try:
-                        self._latest_subscriptions[int(cid_str)] = float(lim_str)
-                    except ValueError:
-                        pass
-            except Exception as e:
-                if self.verbose:
-                    print(f"Error loading initial subscriptions: {e}")
-                
-        # Fire background ingestion thread
-        self._running = True
-        self._consumer_thread = threading.Thread(target=self._consumer_loop, daemon=True)
+        self.token_ids = tuple(token_ids)
+        self._tokens = set(token_ids)
+        self._callback = message_callback
+        self._redis = redis_client
+        self._trades: Queue[dict] = Queue(maxsize=queue_capacity)
+        self._stop = threading.Event()
+        self._connection_lock = threading.Lock()
+        self._ws: WebSocketApp | None = None
+        self._connected = False
+        self._accepted = 0
+        self._rejected = 0
+        self._dropped = 0
+        self._dispatch_errors = 0
+        self._consumer_thread = threading.Thread(target=self._consume, daemon=True)
         self._consumer_thread.start()
-        
-        self.ws = WebSocketApp(
-            url=self.url,
-            on_message=self.on_message,
-            on_open=self.on_open,
-        )
 
-    @staticmethod
-    def _hash32(val: str) -> int:
-        h = 2166136261
-        for char in val.encode('utf-8', 'ignore'):
-            h = ((h ^ char) * 16777619) & 0xFFFFFFFF
-        return h
-
-    @staticmethod
-    def _hash64(val: str) -> int:
-        h = 1469598103934665603
-        for char in val.encode('utf-8', 'ignore'):
-            h = ((h ^ char) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
-        return h
-
-    @staticmethod
-    def _extract_field_fast(payload: str, field_key: str) -> str:
-        """Fast low-overhead index-based slice extraction avoiding regex execution engine costs."""
-        idx = payload.find(field_key)
-        if idx == -1:
-            return ""
-        start = payload.find('"', payload.find(':', idx))
-        if start == -1:
-            return ""
-        end = payload.find('"', start + 1)
-        return payload[start + 1:end] if end != -1 else ""
-
-    def _process_single_message(self, message: str):
-        market_sv = self._extract_field_fast(message, '"market"')
-        asset_sv = self._extract_field_fast(message, '"asset_id"')
-        
-        if market_sv and asset_sv:
-            m_hash = self._hash32(market_sv)
-            a_hash = self._hash64(asset_sv)
-            
-            with self._cache_lock:
-                self._hash_to_string_cache[m_hash] = market_sv
-                self._hash_to_string_cache[a_hash] = asset_sv
-                
-                if market_sv not in self._known_markets:
-                    self._known_markets.add(market_sv)
-                    old_subs = self._active_subscribers.setdefault(m_hash, {})
-                    for chat_id, min_usd in self._latest_subscriptions.items():
-                        self.cpp_engine.update_subscription(chat_id, m_hash, min_usd)
-                        old_subs[chat_id] = min_usd
-        
-        self.cpp_engine.process_message(message)
-
-    def sync_subscriptions(self):
-        """Syncs active subscriptions from Redis and propagates updates down to the native layer."""
-        if not self.slug or not self.redis_client:
+    def on_message(self, ws, message: str) -> None:
+        if self._stop.is_set() or message in {"PING", "PONG"}:
             return
-            
         try:
-            subscribers = self.redis_client.hgetall(f"subscriptions:{self.slug}")
-            new_subs = {}
-            for chat_id_str, limit_str in subscribers.items():
-                try:
-                    new_subs[int(chat_id_str)] = float(limit_str)
-                except ValueError:
-                    continue
-                    
-            with self._cache_lock:
-                self._latest_subscriptions = new_subs
-                for market_sv in self._known_markets:
-                    m_hash = self._hash32(market_sv)
-                    old_subs = self._active_subscribers.setdefault(m_hash, {})
-                    
-                    # Evict dropped keys
-                    for old_chat_id in list(old_subs.keys()):
-                        if old_chat_id not in new_subs:
-                            self.cpp_engine.remove_subscription(old_chat_id, m_hash)
-                            old_subs.pop(old_chat_id, None)
-                            
-                    # Propagate inserts/modifications
-                    for chat_id, min_usd in new_subs.items():
-                        if old_subs.get(chat_id) != min_usd:
-                            self.cpp_engine.update_subscription(chat_id, m_hash, min_usd)
-                            old_subs[chat_id] = min_usd
-        except Exception as e:
-            if self.verbose:
-                print(f"Error syncing subscriptions: {e}")
+            batch = json.loads(message)
+        except (ValueError, RecursionError):
+            self._rejected += 1
+            return
 
-    def on_message(self, ws, message: str):
+        for event in batch if isinstance(batch, list) else (batch,):
+            if isinstance(event, dict) and event.get("event_type") == "last_trade_price":
+                self._enqueue_trade(event)
+
+    def _enqueue_trade(self, event: dict) -> None:
+        market = event.get("market")
+        asset = event.get("asset_id")
         try:
-            stripped = message.lstrip()
-            if not stripped:
-                return
+            price = float(event["price"])
+            size = float(event["size"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            self._rejected += 1
+            return
 
-            # Native Array/List batch unpacking route
-            if stripped.startswith("["):
-                try:
-                    data = json.loads(message)
-                    messages = data if isinstance(data, list) else [data]
-                except json.JSONDecodeError:
-                    return
-                for msg in messages:
-                    if isinstance(msg, dict):
-                        self._process_single_message(json.dumps(msg))
-            else:
-                self._process_single_message(message)
-                
-        except Exception as e:
-            if self.verbose:
-                print(f"Error processing message framework packet: {e}")
+        usd = price * size
+        if (not isinstance(market, str) or not market
+                or not isinstance(asset, str) or asset not in self._tokens
+                or not 0 < price <= 1 or size <= 0 or not math.isfinite(usd)):
+            self._rejected += 1
+            return
 
-    def _consumer_loop(self):
-        while self._running:
+        side = event.get("side")
+        trade = {
+            "market": market,
+            "asset_id": asset,
+            "price": price,
+            "size": size,
+            "usd": usd,
+            "side": side if side in ("BUY", "SELL") else "UNKNOWN",
+        }
+        try:
+            self._trades.put_nowait(trade)
+            self._accepted += 1
+        except Full:
+            self._dropped += 1
+            if self._dropped == 1 or self._dropped % 1000 == 0:
+                logger.warning("WebSocket trade queue full. Dropped %d trades", self._dropped)
+
+    def _consume(self) -> None:
+        metadata_cache = {}
+        while not self._stop.is_set():
             try:
-                # Always deplete prioritized anomaly queues before checking regular trades
-                trade = self.cpp_engine.pop_priority()
-                if not trade:
-                    trade = self.cpp_engine.pop_normal()
-                    
-                if not trade:
-                    time.sleep(0.001)
-                    continue
-                    
-                market_hash = trade.get("market_id")
-                asset_hash = trade.get("asset_id")
-                
-                with self._cache_lock:
-                    market_id = self._hash_to_string_cache.get(market_hash)
-                    asset_id = self._hash_to_string_cache.get(asset_hash)
-                    
-                if not market_id or not asset_id:
-                    continue
-                    
-                metadata = get_market_metadata(market_id, self.redis_client)
-                question = metadata.get("question", "N/A")
-                outcome = metadata.get("outcomes", {}).get(str(asset_id), "N/A")
-                
-                if self.message_callback:
-                    usd = float(trade.get("usd", 0.0))
-                    if usd < self.min_size_usd:
-                        continue
-                        
-                    price = float(trade.get("price", 0.0))
-                    size = float(trade.get("size", 0.0))
-                    side = trade.get("side", "UNKNOWN")
-                    
-                    text = f"{side} @ {price} ({usd:.2f}$), {question} {outcome}"
-                    details = {
-                        "slug": self.slug,
-                        "market": market_id,
-                        "asset_id": asset_id,
-                        "price": price,
-                        "size": size,
-                        "usd": usd,
-                        "side": side,
-                        "question": question,
-                        "outcome": outcome,
-                        "text": text,
-                        "raw": trade,
-                    }
-                    self.message_callback(details)
-            except Exception as e:
-                print(f"Error inside background consumer loop: {e}")
+                trade = self._trades.get(timeout=0.25)
+            except Empty:
+                continue
 
-    def on_open(self, ws):
-        if self.channel_type == MARKET_CHANNEL:
-            ws.send(json.dumps({"assets_ids": self.data, "type": MARKET_CHANNEL}))
-        else:
-            self.ws.close()
+            try:
+                market = trade["market"]
+                expires_at, metadata = metadata_cache.get(market, (0, {}))
+                now = time.monotonic()
+                if expires_at <= now:
+                    metadata = get_market_metadata(market, self._redis)
+                    ttl = 3600 if metadata.get("outcomes") else 30
+                    metadata_cache[market] = (now + ttl, metadata)
+                trade["question"] = metadata.get("question", "N/A")
+                trade["outcome"] = metadata.get("outcomes", {}).get(trade["asset_id"], "N/A")
+                if not self._stop.is_set():
+                    self._callback(trade)
+            except Exception as exc:
+                self._dispatch_errors += 1
+                logger.error("Trade dispatch failed: %s", redact_urls(exc))
+            finally:
+                self._trades.task_done()
+
+    def on_open(self, ws) -> None:
+        if self._stop.is_set():
+            ws.close()
             return
+        ws.send(json.dumps({"assets_ids": self.token_ids, "type": "market"}))
+        self._connected = True
+        threading.Thread(target=self._send_ping, args=(ws,), daemon=True).start()
 
-        thr = threading.Thread(target=self._send_ping, args=(ws,), daemon=True)
-        thr.start()
-
-    def _send_ping(self, ws):
-        while self.ws.sock and self.ws.sock.connected:
+    def _send_ping(self, ws) -> None:
+        while not self._stop.wait(5) and ws.sock and ws.sock.connected:
             try:
                 ws.send("PING")
-                time.sleep(5)
             except Exception:
-                break
+                return
 
-    def run(self):
-        while self._running:
+    def run(self) -> None:
+        while not self._stop.is_set():
+            ws = WebSocketApp(self.url, on_message=self.on_message, on_open=self.on_open)
+            with self._connection_lock:
+                if self._stop.is_set():
+                    break
+                self._ws = ws
             try:
-                self.ws.run_forever(
-                    ping_interval=20,
-                    ping_timeout=10,
-                )
-            except Exception as e:
-                print(f"WebSocket runtime crashed: {e}")
+                ws.run_forever(ping_interval=20, ping_timeout=10)
+            except Exception as exc:
+                logger.warning("WebSocket connection failed: %s", redact_urls(exc))
+            finally:
+                self._connected = False
+            self._stop.wait(5)
 
-            if not self._running:
-                break
+    def close(self) -> None:
+        self._stop.set()
+        with self._connection_lock:
+            if self._ws is not None:
+                self._ws.close()
+        self._connected = False
 
-            print("Reconnecting in 5s...")
-            time.sleep(5)
-            self.ws = WebSocketApp(
-                url=self.url,
-                on_message=self.on_message,
-                on_open=self.on_open,
-            )
-
-    def close(self):
-        self._running = False
-        if self.ws:
-            self.ws.close()
+    def get_stats(self) -> dict:
+        return {
+            "connected": self._connected,
+            "queued_total": self._accepted,
+            "rejected_total": self._rejected,
+            "dropped_total": self._dropped,
+            "dispatch_errors_total": self._dispatch_errors,
+            "queue_depth": self._trades.qsize(),
+        }

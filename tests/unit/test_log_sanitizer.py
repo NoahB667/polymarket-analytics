@@ -7,7 +7,7 @@ if str(root_path) not in sys.path:
 
 import requests
 
-from blockchain.log_sanitizer import redact_urls, REDACTION_PLACEHOLDER
+from core.log_sanitizer import redact_urls, REDACTION_PLACEHOLDER
 
 
 def test_redacts_api_key_from_requests_http_error():
