@@ -1,72 +1,70 @@
-from queue import Queue
-from unittest.mock import Mock
+from decimal import Decimal
 
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from trade_alerts import main as app
-from trade_alerts.services import ingestion
-from trade_alerts.api import routes
-from trade_alerts.repositories import session as db
-from trade_alerts.models import Base, Subscription, Trade
+from trade_alerts.models import MarketDetails
+from trade_alerts.repositories.subscriptions import (
+    active_markets,
+    list_subscriptions,
+    remove_subscription,
+    save_subscription,
+    subscriptions_for_market,
+)
+from trade_alerts.services.alerts import parse_limit
 
 
 @pytest.fixture
-def runtime(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    monkeypatch.setattr(app, "engine", engine)
-    monkeypatch.setattr(routes, "engine", engine)
-    monkeypatch.setattr(db, "SessionLocal", sessionmaker(bind=engine))
-    monkeypatch.setattr(ingestion, "market_streams", {})
-    monkeypatch.setattr(ingestion, "trade_write_queue", Queue())
-    token_lookup = Mock(return_value=["1", "2"])
-    monkeypatch.setattr(app, "get_token_ids", token_lookup)
-    monkeypatch.setattr(routes, "get_token_ids", token_lookup)
-    monkeypatch.setattr(ingestion, "MarketTradeStream", Mock(side_effect=lambda **kwargs: Mock(**kwargs)))
-    yield
-    engine.dispose()
+def markets():
+    return (
+        MarketDetails("june", "june-cut", "Will rates fall in June?", {"1": "Yes", "2": "No"}),
+        MarketDetails("july", "july-cut", "Will rates fall in July?", {"3": "Yes", "4": "No"}),
+    )
 
 
-def test_tracks_only_requested_slugs_and_closes_after_last_subscriber(runtime):
-    with TestClient(app.app) as client:
-        assert client.get("/").json()["database"] == "healthy"
-        assert client.get("/metrics").json()["active_streams_count"] == 0
-        assert ingestion.market_streams == {}
-        for chat_id in ("-1001234567890", "42"):
-            assert client.get("/get-live-trades/test", params={"chat_id": chat_id}).status_code == 200
-        assert ingestion.MarketTradeStream.call_count == 1
-        stream = ingestion.market_streams["test"]
+def test_updating_threshold_preserves_other_subscriptions(postgres_db, markets):
+    june, july = markets
+    save_subscription("1", june, parse_limit("5000"))
+    save_subscription("1", july, parse_limit("10000.25"))
+    save_subscription("2", june, parse_limit("2000"))
+    save_subscription("1", june, parse_limit("7500.50"))
 
-        assert client.get("/untrack/test", params={"chat_id": "-1001234567890"}).status_code == 200
-        stream.close.assert_not_called()
-        assert client.get("/untrack/test", params={"chat_id": "42"}).status_code == 200
-        stream.close.assert_called_once()
-        assert ingestion.market_streams == {}
+    postgres_db.dispose()
 
-
-def test_restores_subscriptions_and_stores_a_trade(runtime):
-    Base.metadata.create_all(app.engine)
-    with db.get_db_session() as session:
-        session.add_all([Subscription(chat_id="1", slug="test"), Subscription(chat_id="2", slug="test")])
-        session.commit()
-
-    with TestClient(app.app):
-        assert ingestion.MarketTradeStream.call_count == 1
-        ingestion.market_streams["test"].message_callback({
-            "market": "0xmarket", "asset_id": "1", "price": 0.5, "size": 10, "usd": 5, "side": "BUY",
-        })
-
-    with db.get_db_session() as session:
-        trade = session.query(Trade).one()
-        assert (trade.slug, trade.market, trade.usd) == ("test", "0xmarket", 5)
+    assert [(row.market_slug, row.limit_usd) for row in list_subscriptions("1")] == [
+        (july.slug, Decimal("10000.25")),
+        (june.slug, Decimal("7500.50")),
+    ]
+    assert [(row.chat_id, row.limit_usd) for row in subscriptions_for_market(june.condition_id)] == [
+        ("1", Decimal("7500.50")),
+        ("2", Decimal("2000.00")),
+    ]
 
 
-def test_unknown_slug_is_never_saved(runtime):
-    app.get_token_ids.return_value = []
-    with TestClient(app.app) as client:
-        assert client.get("/get-live-trades/unknown", params={"chat_id": "1"}).status_code == 404
-    with db.get_db_session() as session:
-        assert session.query(Subscription).count() == 0
+def test_removal_is_scoped_to_chat_and_keeps_markets_with_subscribers(postgres_db, markets):
+    june, july = markets
+    save_subscription("1", june, parse_limit("5000"))
+    save_subscription("1", july, parse_limit("7000"))
+    save_subscription("2", june, parse_limit("2000"))
+
+    assert active_markets() == [july, june]
+    assert remove_subscription("1", june.condition_id)
+    assert not remove_subscription("1", june.condition_id)
+    assert [row.market_id for row in list_subscriptions("1")] == [july.condition_id]
+    assert active_markets() == [july, june]
+
+    assert remove_subscription("2", june.condition_id)
+    assert active_markets() == [july]
+
+
+@pytest.mark.parametrize("value", ["1", "5000.5", "0.01", "9999999999.99"])
+def test_parse_limit_accepts_positive_decimal_values(value):
+    assert parse_limit(value) == Decimal(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", "0", "0.00", "-1", "1.005", "NaN", "Infinity", "$5000", "5e3", "10000000000"],
+)
+def test_parse_limit_rejects_invalid_values(value):
+    with pytest.raises(ValueError):
+        parse_limit(value)

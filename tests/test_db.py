@@ -1,28 +1,29 @@
-import logging
+from decimal import Decimal
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import inspect
+from sqlalchemy.exc import IntegrityError
 
-from trade_alerts.models import Base, Subscription, Trade
-from trade_alerts.repositories.session import engine, get_db_session
-
-
-def test_http_logging_suppresses_token_bearing_urls():
-    assert logging.getLogger("httpx").level == logging.WARNING
-    assert logging.getLogger("httpcore").level == logging.WARNING
+from trade_alerts.models import Market, MarketDetails, Subscription
+from trade_alerts.repositories import session as db
+from trade_alerts.repositories.subscriptions import save_subscription
 
 
-def test_trade_and_subscription_tables_are_retained():
-    assert set(Base.metadata.tables) == {Trade.__tablename__, Subscription.__tablename__}
+def test_init_db_creates_market_and_subscription_tables(postgres_db):
+    db.init_db()
+    schema = postgres_db.get_execution_options()["schema_translate_map"][None]
+
+    assert set(inspect(postgres_db).get_table_names(schema=schema)) == {
+        Market.__tablename__,
+        Subscription.__tablename__,
+    }
 
 
-def test_db_session_rolls_back_on_error():
-    with engine.begin() as conn:
-        conn.execute(text("CREATE TABLE IF NOT EXISTS rollback_test (value INTEGER)"))
+def test_failed_subscription_save_rolls_back_market_metadata(postgres_db):
+    market = MarketDetails("condition-1", "market-1", "Will it rain?", {"1": "Yes", "2": "No"})
 
-    with pytest.raises(RuntimeError), get_db_session() as db:
-        db.execute(text("INSERT INTO rollback_test VALUES (1)"))
-        raise RuntimeError("test rollback")
+    with pytest.raises(IntegrityError):
+        save_subscription("1", market, Decimal("0"))
 
-    with get_db_session() as db:
-        assert db.execute(text("SELECT COUNT(*) FROM rollback_test")).scalar_one() == 0
+    with db.SessionLocal() as session:
+        assert session.get(Market, market.condition_id) is None
