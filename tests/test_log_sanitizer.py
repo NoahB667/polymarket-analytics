@@ -1,53 +1,62 @@
-import requests
+import asyncio
+import logging
+from decimal import Decimal
+from urllib.parse import parse_qs
 
-from trade_alerts.utils.log_sanitizer import redact_urls, REDACTION_PLACEHOLDER
+import httpx
+from telegram import Bot
+from telegram.request import HTTPXRequest
 
-
-def test_redacts_api_key_from_requests_http_error():
-    """The exact leak vector observed in practice: requests.HTTPError's
-    default __str__ appends the full request URL, which for Alchemy
-    embeds the API key in its path.
-    """
-    response = requests.Response()
-    response.status_code = 400
-    response.url = "https://polygon-mainnet.g.alchemy.com/v2/alch_SECRETKEY123"
-    try:
-        response.raise_for_status()
-    except Exception as e:
-        redacted = redact_urls(e)
-
-    assert "alch_SECRETKEY123" not in redacted
-    assert "alchemy.com" not in redacted
-    assert REDACTION_PLACEHOLDER in redacted
-    assert "400 Client Error" in redacted  # diagnostic prefix preserved
+from trade_alerts.repositories.subscriptions import SubscriptionDetails
+from trade_alerts.services.alerts import Trade, deliver_alerts
+from trade_alerts.services.telegram_sender import TelegramSender, configure_telegram_logging
 
 
-def test_redacts_websocket_urls():
-    redacted = redact_urls(Exception("connect failed: wss://host.example/v2/SECRET"))
-    assert "SECRET" not in redacted
-    assert REDACTION_PLACEHOLDER in redacted
+def test_telegram_replay_keeps_bot_token_out_of_delivery_logs(caplog):
+    token = "123456:FAKE_TEST_TOKEN"
+    sent = []
 
+    def respond(request):
+        sent.append(parse_qs(request.content.decode()))
+        if len(sent) == 1:
+            return httpx.Response(
+                400,
+                json={"ok": False, "description": f"Bad Request: {request.url}"},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "result": {
+                    "message_id": 42,
+                    "date": 1700000000,
+                    "chat": {"id": 2, "type": "private"},
+                },
+            },
+        )
 
-def test_redacts_multiple_urls_in_one_message():
-    redacted = redact_urls(
-        Exception("tried https://a.example/KEY1 then https://b.example/KEY2")
-    )
-    assert "KEY1" not in redacted
-    assert "KEY2" not in redacted
-    assert redacted.count(REDACTION_PLACEHOLDER) == 2
+    async def replay():
+        request = HTTPXRequest(httpx_kwargs={"transport": httpx.MockTransport(respond)})
+        bot = Bot(token, request=request)
+        sender = TelegramSender(bot)
+        trade = Trade("market", "yes", Decimal("0.5"), Decimal("10000"))
+        subscriptions = [
+            SubscriptionDetails(chat_id, "market", "rain", "Rain?", Decimal("5000"))
+            for chat_id in ("1", "2")
+        ]
+        try:
+            return await deliver_alerts(trade, subscriptions, {"yes": "Yes"}, sender)
+        finally:
+            await request.shutdown()
 
+    caplog.set_level(logging.DEBUG)
+    for name in ("telegram", "httpx", "httpcore"):
+        caplog.set_level(logging.DEBUG, logger=name)
+    configure_telegram_logging()
 
-def test_preserves_messages_without_urls():
-    """Redacting must not cost diagnostic value -- this exact message was
-    what identified a real schema-drift bug during live testing.
-    """
-    message = "column wallet_profiles.score_stale does not exist"
-    assert redact_urls(Exception(message)) == message
-
-
-def test_falls_back_to_type_name_for_empty_message():
-    assert redact_urls(ValueError("")) == "ValueError"
-
-
-def test_accepts_plain_strings():
-    assert redact_urls("plain text") == "plain text"
+    assert asyncio.run(replay()) == ["2"]
+    assert [message["chat_id"] for message in sent] == [["1"], ["2"]]
+    assert sent[1]["text"] == ["Rain? · Yes\nTrade value: $5,000.00\nYour alert limit: $5,000.00"]
+    assert "parse_mode" not in sent[1]
+    assert "Alert delivery failed for chat 1 (BadRequest)" in caplog.text
+    assert token not in caplog.text
