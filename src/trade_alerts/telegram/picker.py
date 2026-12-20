@@ -1,5 +1,6 @@
 import asyncio
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from time import monotonic
@@ -55,7 +56,12 @@ class Picker:
         return InlineKeyboardMarkup(buttons)
 
 
-async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def handle_callback(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    *,
+    on_subscription_change: Callable[[], None] | None = None,
+) -> None:
     query = update.callback_query
     chat = update.effective_chat
     if chat is None or chat.type != ChatType.PRIVATE or not isinstance(query.message, Message):
@@ -104,6 +110,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     await query.answer()
     markets = [picker.markets[index] for index in sorted(picker.selected)]
     await asyncio.to_thread(save_subscriptions, str(chat.id), markets, picker.limit)
+    if on_subscription_change is not None:
+        on_subscription_change()
     context.chat_data.pop("picker")
     if len(markets) == 1:
         confirmation = f"Tracking {markets[0].slug} at ${picker.limit:,.2f}."

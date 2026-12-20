@@ -12,6 +12,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 test_directory = TemporaryDirectory()
 os.environ["DATABASE_URL"] = f"sqlite:///{Path(test_directory.name) / 'tests.db'}"
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+os.environ["BOT_TOKEN"] = "123456:FAKE_TEST_TOKEN"
 
 
 @pytest.fixture

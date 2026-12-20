@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from telegram import Update
 from telegram.constants import MessageLimit
@@ -30,7 +30,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
         "Welcome to the Polymarket Live Trades Bot!\n\n"
         "Follow the markets you care about and set a minimum trade size in USD. "
-        "Once live alerts are enabled, I’ll notify you when a trade meets or exceeds your threshold.\n\n"
+        "I’ll notify you when a live trade meets or exceeds your threshold.\n\n"
         + COMMAND_GUIDE
     )
 
@@ -39,7 +39,12 @@ async def show_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(COMMAND_GUIDE)
 
 
-async def track(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def track(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    *,
+    on_subscription_change: Callable[[], None] | None = None,
+) -> None:
     message = update.effective_message
     if len(context.args) != 2:
         await message.reply_text(TRACK_USAGE)
@@ -66,6 +71,8 @@ async def track(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if len(markets) == 1:
         market = markets[0]
         await asyncio.to_thread(save_subscription, str(chat_id), market, limit)
+        if on_subscription_change is not None:
+            on_subscription_change()
         context.chat_data.pop("picker", None)
         await message.reply_text(f"Tracking {market.slug} at ${limit:,.2f}.")
         return
@@ -104,7 +111,12 @@ async def tracked(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text(chunk)
 
 
-async def untrack(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def untrack(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    *,
+    on_subscription_change: Callable[[], None] | None = None,
+) -> None:
     message = update.effective_message
     if len(context.args) != 1:
         await message.reply_text(UNTRACK_USAGE)
@@ -125,4 +137,6 @@ async def untrack(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if market is None or not await asyncio.to_thread(remove_subscription, chat_id, market.market_id):
         await message.reply_text("You are not tracking that market.")
         return
+    if on_subscription_change is not None:
+        on_subscription_change()
     await message.reply_text(f"Stopped tracking {market.market_slug}.")

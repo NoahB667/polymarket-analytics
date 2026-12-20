@@ -57,11 +57,13 @@ def test_track_saves_a_single_market_from_an_event_without_a_picker(monkeypatch,
     monkeypatch.setattr(commands, "resolve_markets", Mock(return_value=markets[:1]))
     save = Mock()
     monkeypatch.setattr(commands, "save_subscription", save)
+    changed = Mock(side_effect=lambda: save.assert_called_once())
     update, context = command(["https://polymarket.com/event/example", "5000"])
 
-    asyncio.run(commands.track(update, context))
+    asyncio.run(commands.track(update, context, on_subscription_change=changed))
 
     save.assert_called_once_with("11", markets[0], Decimal("5000"))
+    changed.assert_called_once_with()
     update.effective_message.reply_text.assert_awaited_once_with("Tracking market-0 at $5,000.00.")
     assert "picker" not in context.chat_data
 
@@ -83,13 +85,14 @@ def test_track_distinguishes_missing_markets_from_outages(monkeypatch, failure, 
 
 def test_picker_toggles_and_saves_markets_across_pages(monkeypatch, markets):
     save = Mock()
+    changed = Mock(side_effect=lambda: save.assert_called_once())
     monkeypatch.setattr(commands, "resolve_markets", Mock(return_value=markets))
     monkeypatch.setattr(picker, "save_subscriptions", save)
     update, context = command(["event-slug", "5000"])
 
     async def tap(button):
         clicked = callback(update, button.callback_data)
-        await picker.handle_callback(clicked, context)
+        await picker.handle_callback(clicked, context, on_subscription_change=changed)
         return clicked.callback_query
 
     async def scenario():
@@ -115,6 +118,7 @@ def test_picker_toggles_and_saves_markets_across_pages(monkeypatch, markets):
         checked = selection.edit_message_reply_markup.await_args.kwargs["reply_markup"].inline_keyboard
         assert checked[-1][0].text == "Track selected (2)"
         save.assert_not_called()
+        changed.assert_not_called()
 
         confirmation = await tap(checked[-1][0])
         confirmation.edit_message_text.assert_awaited_once_with(
@@ -125,6 +129,7 @@ def test_picker_toggles_and_saves_markets_across_pages(monkeypatch, markets):
 
     asyncio.run(scenario())
     save.assert_called_once_with("11", [markets[0], markets[9]], Decimal("5000"))
+    changed.assert_called_once_with()
     assert "picker" not in context.chat_data
 
 
@@ -253,6 +258,7 @@ def test_track_update_list_and_remove_from_persisted_subscriptions(postgres_db, 
 def test_untrack_event_link_matches_only_the_exact_saved_slug(monkeypatch, saved_slug, should_remove):
     lookup = Mock(side_effect=MarketLookupError)
     remove = Mock(return_value=True)
+    changed = Mock(side_effect=lambda: remove.assert_called_once())
     monkeypatch.setattr(commands, "resolve_markets", lookup)
     monkeypatch.setattr(commands, "list_subscriptions", Mock(return_value=[
         SimpleNamespace(market_id="condition", market_slug=saved_slug),
@@ -260,12 +266,14 @@ def test_untrack_event_link_matches_only_the_exact_saved_slug(monkeypatch, saved
     monkeypatch.setattr(commands, "remove_subscription", remove)
     update, context = command(["https://polymarket.com/event/btc-updown-5m-1797727800"])
 
-    asyncio.run(commands.untrack(update, context))
+    asyncio.run(commands.untrack(update, context, on_subscription_change=changed))
 
     if should_remove:
         remove.assert_called_once_with("11", "condition")
+        changed.assert_called_once_with()
         update.effective_message.reply_text.assert_awaited_once_with(f"Stopped tracking {saved_slug}.")
     else:
         remove.assert_not_called()
+        changed.assert_not_called()
         assert "/tracked" in update.effective_message.reply_text.await_args.args[0]
     lookup.assert_not_called()

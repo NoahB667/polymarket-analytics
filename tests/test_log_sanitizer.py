@@ -4,11 +4,15 @@ from decimal import Decimal
 from urllib.parse import parse_qs
 
 import httpx
+import pytest
 from telegram import Bot
+from telegram.error import InvalidToken
+from telegram.ext import ExtBot
 from telegram.request import HTTPXRequest
 
 from trade_alerts.domain import SubscriptionDetails, Trade
 from trade_alerts.services.alerts import deliver_alerts
+from trade_alerts.telegram import bot as telegram_bot
 from trade_alerts.telegram.sender import TelegramSender, configure_telegram_logging
 
 
@@ -59,4 +63,21 @@ def test_telegram_replay_keeps_bot_token_out_of_delivery_logs(caplog):
     assert sent[1]["text"] == ["Rain? · Yes\nTrade value: $5,000.00\nYour alert limit: $5,000.00"]
     assert "parse_mode" not in sent[1]
     assert "Alert delivery failed for chat 1 (BadRequest)" in caplog.text
+    assert token not in caplog.text
+
+
+def test_polling_startup_keeps_rejected_token_out_of_logs(monkeypatch, caplog):
+    token = "123456:REJECTED_TEST_TOKEN"
+    monkeypatch.setenv("BOT_TOKEN", token)
+
+    async def reject_token(self):
+        raise InvalidToken(f"The token {token} was rejected.")
+
+    monkeypatch.setattr(ExtBot, "initialize", reject_token)
+    with pytest.raises(SystemExit) as error:
+        telegram_bot.main()
+
+    assert error.value.code == 1
+    assert "Telegram rejected BOT_TOKEN" in caplog.text
+    assert "[redacted] was rejected" in caplog.text
     assert token not in caplog.text

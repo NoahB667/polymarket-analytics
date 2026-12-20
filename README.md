@@ -1,65 +1,40 @@
-# Polymarket Analytics
+# Polymarket Real-Time Trade Alert System
 
-A high-performance, real-time trades alert system for [Polymarket](https://polymarket.com). This system ingests live order book data via WebSockets, filters for significant trades ("whale movements"), and delivers sub-second notifications via Telegram.
+Get Telegram alerts when a live trade meets your market’s USD threshold.
 
-Try the live bot on Telegram: **[@polymarket_live_trades_bot](https://t.me/polymarket_live_trades_bot)**
-![Demo](./Demo.png)
+## Run
 
-## Features
+Create a `.env` file in the repo root with your Telegram bot token.
 
-- **Real-Time Alerts:** receive instant Telegram notifications for trades exceeding your specified USD threshold.
-- **High-Performance Caching:** uses **Redis** to deduplicate WebSocket streams and manage active subscriptions, reducing latency to microseconds.
-- **Robust Persistence:** stores user configurations and historical data in **PostgreSQL**.
-- **Microservices Architecture:** fully containerized environment separating the ingestion engine (FastAPI), interface (Telegram Bot), and storage layers.
-
-## Tech Stack
-
-- **Core:** Python 3.11, FastAPI
-- **WebSockets:** `websocket-client` for real-time ingestion
-- **Database:** PostgreSQL (Persistence), Redis (State & Caching)
-- **Interface:** Telegram Bot API
-- **Infrastructure:** Docker, Docker Compose (Production deployment on DigitalOcean Droplet)
-
-### Commands
-- `/start` : Initialize the bot.
-- `/track <slug> [limit]` : Track a market.
-  - *Example:* `/track 2024-election-winner 5000` (Alerts for trades over $5k).
-- `/untrack <slug>` : Stop receiving alerts for a market.
-
-## Architecture
-
-```mermaid
-graph TD
-    User((User))
-
-    subgraph Docker
-        Bot[Telegram Bot]
-        API[FastAPI]
-        Redis[(Redis)]
-        DB[(PostgreSQL)]
-    end
-
-    Poly[Polymarket WebSocket]
-
-    User -->|Commands| Bot
-    Bot -->|REST API| API
-    API <-->|State/PubSub| Redis
-    API <-->|Persistence| DB
-    API <-->|wss://| Poly
-    API ==>|Live Trade Alerts| User
+```dotenv
+BOT_TOKEN=your_bot_token
 ```
 
-The system is composed of four main Docker containers:
-- **`polymarket_api`**: The brain of the operation. It maintains multiplexed WebSocket connections to Polymarket's CLOB (Central Limit Order Book) and processes trade events.
-- **`polymarket_bot`**: The user interface. Handles commands and forwards user intent to the API.
-- **`polymarket_redis`**: In-memory data structures for effectively managing thousands of concurrent subscriptions and signal deduplication.
-- **`polymarket_db`**: Relational storage for reliable long-term persistence of user preferences.
+```bash
+docker compose up --build -d
+docker compose logs -f telegram_bot
+```
 
-## Coming Soon: Advanced Analytics
+When you see `Application started`, open a private chat with the bot. For deployment, use a separate token and set `POSTGRES_PASSWORD` before the first start.
 
-The current infrastructure lays the foundation for a comprehensive data analysis suite. Future updates will leverage **Pandas**, **Matplotlib**, and **SciPy** to provide deep market insights:
+## Commands
 
-- **Historical Volume Trends:** visualizations of trade volume over time to identify market "heat" and liquidity cycles using time-series analysis.
-- **Whale Watcher Dashboard:** clustering analysis to detect and visualize coordinated large-scale buying patterns across related markets.
-- **Market Correlation Matrices:** statistical analysis of how different event outcomes moves in tandem (e.g. *Election Winner* vs *Fed Rate Cuts*).
-- **Volatility & Top Movers:** automated detection of markets with highest standard deviation and 24h price swings.
+| Command | Action |
+| --- | --- |
+| `/start`, `/help` | Show the command guide. |
+| `/track <link-or-slug> <USD-threshold>` | Track a market or update its threshold. Select one or more markets for event links. |
+| `/tracked` | List your markets, slugs, and thresholds. |
+| `/untrack <market-link-or-slug>` | Stop tracking one market. |
+
+Subscriptions survive restarts. The bot resumes live alerts after reconnecting, and logs failed sends. 
+
+## Test
+
+In a Python 3.11+ virtual environment:
+
+```bash
+python -m pip install -e '.[test]'
+python -m pytest -q
+```
+
+Set `TEST_DATABASE_URL` to a separate PostgreSQL database to include integration tests.
