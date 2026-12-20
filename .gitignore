@@ -1,23 +1,23 @@
+# Local configuration and data
 .env
-build
-.idea
-.vscode
-.venv
-.pytest_cache
-__pycache__
-.chat_id
-.cache
-*.so
-*.pyi
-/reference
-docs/superpowers
-CLAUDE.md
-.DS_Store
-.coverage
 *.db
-.mypy_cache
-htmlcov/
-.worktrees
 
+# Python build and test artifacts
+.venv
+__pycache__
+.pytest_cache
+.mypy_cache
+.coverage
+htmlcov/
+build
 *.egg-info/
 dist/
+
+# Editor and OS files
+.idea
+.vscode
+.DS_Store
+
+# Local project files
+/reference
+/plans/
