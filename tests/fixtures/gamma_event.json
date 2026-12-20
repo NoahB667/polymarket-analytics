@@ -1,0 +1,115 @@
+{
+  "slug": "nba-2027-champion",
+  "markets": [
+    {
+      "slug": "will-atlanta-hawks-win-the-2027-nba-finals",
+      "conditionId": "0x6a9ac156f2eee27c3c36e94c88c7384ed4201f58f2c9d1686df3012cfb97f9cc",
+      "question": "Will Atlanta Hawks win the 2027 NBA Finals?",
+      "enableOrderBook": true,
+      "active": true,
+      "closed": false,
+      "archived": false,
+      "outcomes": "[\"Yes\", \"No\"]",
+      "clobTokenIds": "[\"66978283296201729156011778181685232128845704002364165961550702560777069065938\", \"53740243536528684702793012157848138286775243712655602201758957636071953867495\"]"
+    },
+    {
+      "slug": "will-boston-celtics-win-the-2027-nba-finals",
+      "conditionId": "0x97c8704c244c5c6eb076f2212347dc0aefcf1250e513f6c8aafa170f5398172d",
+      "question": "Will Boston Celtics win the 2027 NBA Finals?",
+      "enableOrderBook": true,
+      "active": true,
+      "closed": false,
+      "archived": false,
+      "outcomes": "[\"Yes\", \"No\"]",
+      "clobTokenIds": "[\"26581349382054409189680640260022986621270538404458754938164475396816106860966\", \"86244383967682722276671267649138716350905219852788359298490648253439988317095\"]"
+    },
+    {
+      "slug": "will-brooklyn-nets-win-the-2027-nba-finals",
+      "conditionId": "0xb56f8dfc3e5929cf15036f4b8ecd24c9bfafa80c90bf550d396e43a45af42aa8",
+      "question": "Will Brooklyn Nets win the 2027 NBA Finals?",
+      "enableOrderBook": true,
+      "active": true,
+      "closed": false,
+      "archived": false,
+      "outcomes": "[\"Yes\", \"No\"]",
+      "clobTokenIds": "[\"41805770286435404453332692039198335167650368122849257466127399723685932816889\", \"57313753630175115021219646276787350524059683248477848982224796003584953634760\"]"
+    },
+    {
+      "slug": "will-charlotte-hornets-win-the-2027-nba-finals",
+      "conditionId": "0xc25fedfbfa990c6c577ee469b9c183d54944d6fad74af5b6abd13a76f0250a95",
+      "question": "Will Charlotte Hornets win the 2027 NBA Finals?",
+      "enableOrderBook": true,
+      "active": true,
+      "closed": false,
+      "archived": false,
+      "outcomes": "[\"Yes\", \"No\"]",
+      "clobTokenIds": "[\"104764677445041735405004295087562978678692922058505365615073838332507558341437\", \"46598158315141884802583900736292809895666934235207816808534226760199903145491\"]"
+    },
+    {
+      "slug": "will-chicago-bulls-win-the-2027-nba-finals",
+      "conditionId": "0x4cdf253f75bb475e60c6188733fcf09efc13619462367c757b430dfb571cd4c2",
+      "question": "Will Chicago Bulls win the 2027 NBA Finals?",
+      "enableOrderBook": true,
+      "active": true,
+      "closed": false,
+      "archived": false,
+      "outcomes": "[\"Yes\", \"No\"]",
+      "clobTokenIds": "[\"113337721579381277908305465082782938267003233130740276938288846926133472308523\", \"4387600882966994679849427347190649293341959015554367038031016912084378992290\"]"
+    },
+    {
+      "slug": "will-cleveland-cavaliers-win-the-2027-nba-finals",
+      "conditionId": "0xce903be5404ef830b1f9c235c05ce5c4181d6d358913c730b0f39ce8237902cd",
+      "question": "Will Cleveland Cavaliers win the 2027 NBA Finals?",
+      "enableOrderBook": true,
+      "active": true,
+      "closed": false,
+      "archived": false,
+      "outcomes": "[\"Yes\", \"No\"]",
+      "clobTokenIds": "[\"7103927316928557651756293615464760318461267087970415244972136093676271405674\", \"23669576286899149901053578435807874471885034060653560658178715008026607440950\"]"
+    },
+    {
+      "slug": "will-detroit-pistons-win-the-2027-nba-finals",
+      "conditionId": "0xbfc40c01252d9c9677859e9649eec406cae93e7866eda1b48b3b4b29da16027e",
+      "question": "Will Detroit Pistons win the 2027 NBA Finals?",
+      "enableOrderBook": true,
+      "active": true,
+      "closed": false,
+      "archived": false,
+      "outcomes": "[\"Yes\", \"No\"]",
+      "clobTokenIds": "[\"22589862545502642463701340320964032988974740564891659118937148977135855914254\", \"17827410713177852177488009896847849782322919406880020510223332107826937302690\"]"
+    },
+    {
+      "slug": "will-indiana-pacers-win-the-2027-nba-finals",
+      "conditionId": "0x874f82a92e635a08c1e38aaa8eecc946327dfa4a2a010afd2bed0ec33c65851b",
+      "question": "Will Indiana Pacers win the 2027 NBA Finals?",
+      "enableOrderBook": true,
+      "active": true,
+      "closed": false,
+      "archived": false,
+      "outcomes": "[\"Yes\", \"No\"]",
+      "clobTokenIds": "[\"33980098202566160742933998883875104660267284431086844431645851751245806675098\", \"40104387146431779458607631342044064691409760788292673457740126300055856952316\"]"
+    },
+    {
+      "slug": "will-miami-heat-win-the-2027-nba-finals",
+      "conditionId": "0x6bbbb7121686fcec37d4023c81314b13d9c6a0e2bfd056d51d304b7060232c86",
+      "question": "Will Miami Heat win the 2027 NBA Finals?",
+      "enableOrderBook": true,
+      "active": true,
+      "closed": false,
+      "archived": false,
+      "outcomes": "[\"Yes\", \"No\"]",
+      "clobTokenIds": "[\"1002605241037566897075427941760276379638292422424020000466947342214004056028\", \"41653746158746564954770306466358114002344254365171969258568529914841985091966\"]"
+    },
+    {
+      "slug": "will-milwaukee-bucks-win-the-2027-nba-finals",
+      "conditionId": "0xfcb0a4cd501480b1497850790b1dc734748f0996b069f82d915994d96c2b31b5",
+      "question": "Will Milwaukee Bucks win the 2027 NBA Finals?",
+      "enableOrderBook": true,
+      "active": true,
+      "closed": false,
+      "archived": false,
+      "outcomes": "[\"Yes\", \"No\"]",
+      "clobTokenIds": "[\"95591695216171451248134018784429977920892345198186404402775566795817315978257\", \"10868726960892467695341656081334197253248963338833198453143122593670501064371\"]"
+    }
+  ]
+}

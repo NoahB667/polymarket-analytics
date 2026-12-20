@@ -7,9 +7,9 @@ import httpx
 from telegram import Bot
 from telegram.request import HTTPXRequest
 
-from trade_alerts.repositories.subscriptions import SubscriptionDetails
-from trade_alerts.services.alerts import Trade, deliver_alerts
-from trade_alerts.services.telegram_sender import TelegramSender, configure_telegram_logging
+from trade_alerts.domain import SubscriptionDetails, Trade
+from trade_alerts.services.alerts import deliver_alerts
+from trade_alerts.telegram.sender import TelegramSender, configure_telegram_logging
 
 
 def test_telegram_replay_keeps_bot_token_out_of_delivery_logs(caplog):

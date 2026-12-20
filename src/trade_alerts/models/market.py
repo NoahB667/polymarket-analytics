@@ -1,17 +1,7 @@
-from dataclasses import dataclass
-
 from sqlalchemy import JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from trade_alerts.models.base import Base
-
-
-@dataclass(frozen=True)
-class MarketDetails:
-    condition_id: str
-    slug: str
-    question: str
-    outcomes: dict[str, str]
 
 
 class Market(Base):

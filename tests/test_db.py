@@ -4,7 +4,8 @@ import pytest
 from sqlalchemy import inspect
 from sqlalchemy.exc import IntegrityError
 
-from trade_alerts.models import Market, MarketDetails, Subscription
+from trade_alerts.domain import MarketDetails
+from trade_alerts.models import Market, Subscription
 from trade_alerts.repositories import session as db
 from trade_alerts.repositories.subscriptions import save_subscription
 

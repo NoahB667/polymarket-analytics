@@ -1,35 +1,37 @@
-from dataclasses import dataclass
+from collections.abc import Sequence
 from decimal import Decimal
 
 from sqlalchemy import delete, exists, select
 from sqlalchemy.dialects.postgresql import insert
 
-from trade_alerts.models import Market, MarketDetails, Subscription
+from trade_alerts.domain import MarketDetails, SubscriptionDetails
+from trade_alerts.models import Market, Subscription
 from trade_alerts.repositories import session as db
 
 
-@dataclass(frozen=True)
-class SubscriptionDetails:
-    chat_id: str
-    market_id: str
-    market_slug: str
-    market_question: str
-    limit_usd: Decimal
-
-
 def save_subscription(chat_id: str, market: MarketDetails, limit_usd: Decimal) -> None:
-    """Save market metadata and a validated threshold in the same transaction."""
-    market_insert = insert(Market).values(
-        condition_id=market.condition_id,
-        slug=market.slug,
-        question=market.question,
-        outcomes=market.outcomes,
-    )
-    subscription_insert = insert(Subscription).values(
-        chat_id=chat_id,
-        market_id=market.condition_id,
-        limit_usd=limit_usd,
-    )
+    save_subscriptions(chat_id, [market], limit_usd)
+
+
+def save_subscriptions(chat_id: str, markets: Sequence[MarketDetails], limit_usd: Decimal) -> None:
+    """Save all selected markets and their shared threshold in one transaction."""
+    if not markets:
+        return
+    by_id = {market.condition_id: market for market in markets}
+    ordered_markets = [by_id[condition_id] for condition_id in sorted(by_id)]
+    market_insert = insert(Market).values([
+        {
+            "condition_id": market.condition_id,
+            "slug": market.slug,
+            "question": market.question,
+            "outcomes": market.outcomes,
+        }
+        for market in ordered_markets
+    ])
+    subscription_insert = insert(Subscription).values([
+        {"chat_id": chat_id, "market_id": market.condition_id, "limit_usd": limit_usd}
+        for market in ordered_markets
+    ])
 
     with db.SessionLocal.begin() as session:
         session.execute(

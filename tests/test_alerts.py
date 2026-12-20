@@ -4,14 +4,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from trade_alerts.models import MarketDetails
+from trade_alerts.domain import MarketDetails, SubscriptionDetails, Trade
 from trade_alerts.repositories.subscriptions import (
-    SubscriptionDetails,
     save_subscription,
     subscriptions_for_market,
 )
-from trade_alerts.services.alerts import Trade, deliver_alerts, parse_trade
-from trade_alerts.services.telegram_sender import TelegramSender
+from trade_alerts.services.alerts import deliver_alerts
+from trade_alerts.services.trades import parse_trade
+from trade_alerts.telegram.sender import TelegramSender
 
 
 @pytest.fixture

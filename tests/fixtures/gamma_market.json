@@ -1,0 +1,11 @@
+{
+  "slug": "will-atlanta-hawks-win-the-2027-nba-finals",
+  "conditionId": "0x6a9ac156f2eee27c3c36e94c88c7384ed4201f58f2c9d1686df3012cfb97f9cc",
+  "question": "Will Atlanta Hawks win the 2027 NBA Finals?",
+  "enableOrderBook": true,
+  "active": true,
+  "closed": false,
+  "archived": false,
+  "outcomes": "[\"Yes\", \"No\"]",
+  "clobTokenIds": "[\"66978283296201729156011778181685232128845704002364165961550702560777069065938\", \"53740243536528684702793012157848138286775243712655602201758957636071953867495\"]"
+}

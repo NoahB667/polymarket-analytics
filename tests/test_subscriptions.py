@@ -1,16 +1,19 @@
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
-from trade_alerts.models import MarketDetails
+from trade_alerts.domain import MarketDetails, parse_limit
+from trade_alerts.models import Market
 from trade_alerts.repositories.subscriptions import (
     active_markets,
     list_subscriptions,
     remove_subscription,
     save_subscription,
+    save_subscriptions,
     subscriptions_for_market,
 )
-from trade_alerts.services.alerts import parse_limit
 
 
 @pytest.fixture
@@ -54,6 +57,28 @@ def test_removal_is_scoped_to_chat_and_keeps_markets_with_subscribers(postgres_d
 
     assert remove_subscription("2", june.condition_id)
     assert active_markets() == [july]
+
+
+def test_batch_updates_existing_subscriptions_and_saves_new_ones(postgres_db, markets):
+    june, july = markets
+    save_subscription("1", june, Decimal("20"))
+    save_subscription("2", june, Decimal("100"))
+
+    save_subscriptions("1", [june, july], Decimal("50"))
+
+    assert {row.market_id: row.limit_usd for row in list_subscriptions("1")} == {
+        june.condition_id: Decimal("50"), july.condition_id: Decimal("50"),
+    }
+    assert [row.limit_usd for row in list_subscriptions("2")] == [Decimal("100")]
+
+
+def test_batch_rolls_back_all_market_metadata_when_save_fails(postgres_db, markets):
+    with pytest.raises(IntegrityError):
+        save_subscriptions("1", markets, Decimal("0"))
+
+    assert not list_subscriptions("1")
+    with postgres_db.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(Market)) == 0
 
 
 @pytest.mark.parametrize("value", ["1", "5000.5", "0.01", "9999999999.99"])
