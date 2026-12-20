@@ -1,0 +1,85 @@
+name: Deploy production
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check-ref:
+    name: Verify release branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require main
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Run this workflow from main."
+            exit 1
+          fi
+
+  test:
+    needs: check-ref
+    uses: ./.github/workflows/ci.yml
+    with:
+      upload-release-image: true
+
+  publish:
+    name: Publish tested image
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Download the tested image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-bot-image
+          path: ${{ runner.temp }}
+
+      - name: Sign in to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Publish and promote the tested image
+        shell: bash
+        run: |
+          set -euo pipefail
+          repository=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          image="ghcr.io/$repository"
+          revision="$image:$GITHUB_SHA"
+
+          docker image load --input "$RUNNER_TEMP/polymarket-bot.tar"
+          built_revision=$(docker image inspect polymarket-bot:ci --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+          test "$built_revision" = "$GITHUB_SHA"
+          docker tag polymarket-bot:ci "$revision"
+          docker push "$revision"
+
+          digest=$(docker buildx imagetools inspect "$revision" --format '{{json .Manifest}}' |
+            jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')
+          main_ref=$(git ls-remote --exit-code "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" refs/heads/main)
+          if [[ "${main_ref%%$'\t'*}" != "$GITHUB_SHA" ]]; then
+            echo "::error::main advanced during the run. Start a new release from main."
+            exit 1
+          fi
+
+          docker buildx imagetools create --prefer-index=false --tag "$image:production" "$image@$digest"
+          promoted_digest=$(docker buildx imagetools inspect "$image:production" --format '{{json .Manifest}}' |
+            jq -er '.digest')
+          test "$promoted_digest" = "$digest"
+
+          {
+            printf '## Production release published\n\n'
+            printf -- '- Commit: `%s`\n' "$GITHUB_SHA"
+            printf -- '- Image: `%s@%s`\n' "$image" "$digest"
+          } >> "$GITHUB_STEP_SUMMARY"
