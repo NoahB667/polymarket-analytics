@@ -1,0 +1,4 @@
+services:
+  telegram_bot:
+    build: !reset null
+    image: ${BOT_IMAGE:?Set BOT_IMAGE to the production image reference}
